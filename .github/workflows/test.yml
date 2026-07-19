@@ -1,15 +1,16 @@
-name: Deploy to Google Apps Script
+name: Test
 
 on:
   push:
     branches: [main]
+  pull_request: {}
   workflow_dispatch: {}
 
 permissions:
   contents: read
 
 jobs:
-  deploy:
+  test:
     runs-on: ubuntu-latest
     steps:
       # actions/checkout v6.0.3 (2026-06-02)
@@ -33,18 +34,8 @@ jobs:
       - name: Type check
         run: pnpm run typecheck
 
-      - name: Write clasp credentials
-        env:
-          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
-          CLASP_SCRIPT_ID: ${{ secrets.CLASP_SCRIPT_ID }}
-        run: |
-          echo "$CLASPRC_JSON" > ~/.clasprc.json
-          cat > .clasp.json <<EOF
-          {
-            "scriptId": "$CLASP_SCRIPT_ID",
-            "rootDir": "src"
-          }
-          EOF
+      - name: Type check (tests)
+        run: pnpm run typecheck:test
 
-      - name: Push to Apps Script
-        run: pnpm exec clasp push --force
+      - name: Run unit tests
+        run: pnpm run test

@@ -52,6 +52,9 @@ pnpm install
 # 型チェック（GAS の型定義 @types/google-apps-script を利用）
 pnpm run typecheck
 
+# ユニットテスト（vitest。src/Code.ts を vm 上で実行し、GAS API をフェイクに差し替えてテストする）
+pnpm run test
+
 # clasp でログイン（ブラウザで Google 認証）
 pnpm run clasp:login
 ```
@@ -89,22 +92,36 @@ pnpm run clasp:open
 src/
   Code.ts          # setup() / checkAndSend() を含む本体ロジック（TypeScript）
   appsscript.json  # GAS マニフェスト（タイムゾーン・OAuthスコープ等）
+tests/
+  code.test.ts     # ユニットテスト本体
+  helpers/         # GAS API のフェイク実装、src/Code.ts のロード用ヘルパー
 ```
 
 `clasp` は push 時に `.ts` を GAS 用 JavaScript へ自動変換します。ロジックは
 [src/Code.ts](src/Code.ts) の1ファイルにまとまっており、コピー用に単体の `.gs` として
 貼り付けたい場合もこのファイルの内容（`type` / `interface` の型注釈を除く）がそのまま使えます。
 
+## テスト
+
+[src/Code.ts](src/Code.ts) はコンテナバインドスクリプトの制約上、GAS のグローバル関数
+（`setup` / `checkAndSend` / 内部ヘルパー）としてそのまま実行される必要があるため、
+import/export を持ちません。そのためユニットテストでは、[tests/helpers/load-code.ts](tests/helpers/load-code.ts)
+が `src/Code.ts` を esbuild で型除去した上で Node の `vm` コンテキスト上で実行し、
+`SpreadsheetApp` / `GmailApp` / `Logger` / `ScriptApp` などの GAS グローバルを
+[tests/helpers/gas-fakes.ts](tests/helpers/gas-fakes.ts) のフェイク実装に差し替えてテストします。
+
+```bash
+pnpm run test          # 一度だけ実行
+pnpm run test:watch    # ウォッチモード
+pnpm run typecheck:test # テストコードの型チェック
+```
+
 ## CI/CD
 
-[.github/workflows/deploy.yml](.github/workflows/deploy.yml) が `main` への push で
-`clasp push` を実行します。GitHub Actions は全てコミットSHA固定（タグではなくSHA pinning）で
-参照し、サプライチェーン攻撃のリスクを下げています。利用するには、リポジトリの Secrets に
-
-- `CLASPRC_JSON`: `clasp login` 後に生成される `~/.clasprc.json` の中身（認証トークン。**取り扱い注意**）
-- `CLASP_SCRIPT_ID`: 紐付け先の Apps Script のスクリプトID
-
-を登録してください。
+[.github/workflows/test.yml](.github/workflows/test.yml) が `main` への push・PR で
+型チェックとユニットテストを実行します（デプロイの自動化は行っていません。Apps Script への反映は
+上記の `pnpm run clasp:push` を手動で実行してください）。GitHub Actions は全てコミットSHA固定
+（タグではなくSHA pinning）で参照し、サプライチェーン攻撃のリスクを下げています。
 
 ## 依存バージョンについて
 

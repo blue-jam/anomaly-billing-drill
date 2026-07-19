@@ -13,16 +13,23 @@ Google Apps Script (GAS) の「訓練（fire drill）」ツール。偽の異常
 ## コマンド
 
 ```bash
-pnpm install          # devDependencies をインストール (clasp, typescript, @types/google-apps-script)
-pnpm run typecheck    # src/Code.ts に対して tsc --noEmit を実行
-pnpm run clasp:login  # Google アカウントで clasp を認証
-pnpm run clasp:create # 新しい紐付き Sheets + Apps Script プロジェクトを作成 (.clasp.json を書き出す)
-pnpm run clasp:push   # src/ を紐付いた Apps Script プロジェクトへ push
-pnpm run clasp:open   # Apps Script エディタをブラウザで開く
+pnpm install           # devDependencies をインストール (clasp, typescript, vitest, esbuild 等)
+pnpm run typecheck     # src/Code.ts に対して tsc --noEmit を実行
+pnpm run typecheck:test # tests/ に対して tsc --noEmit を実行
+pnpm run test          # vitest でユニットテストを実行
+pnpm run test:watch    # vitest をウォッチモードで実行
+pnpm run clasp:login   # Google アカウントで clasp を認証
+pnpm run clasp:create  # 新しい紐付き Sheets + Apps Script プロジェクトを作成 (.clasp.json を書き出す)
+pnpm run clasp:push    # src/ を紐付いた Apps Script プロジェクトへ push
+pnpm run clasp:open    # Apps Script エディタをブラウザで開く
 ```
 
-自動テストは存在しない（GAS のロジックは、Apps Script エディタ上で `setup()` / `checkAndSend()` を
-手動実行し、実行ログと管理対象の3つのシートを確認することで検証する）。
+`tests/` に vitest によるユニットテストがある（`tests/helpers/load-code.ts` が `src/Code.ts` を
+esbuild で型除去したうえで Node の `vm` コンテキスト上で実行し、`SpreadsheetApp` / `GmailApp` /
+`Logger` / `ScriptApp` などの GAS グローバルを `tests/helpers/gas-fakes.ts` のフェイクに差し替える）。
+`src/Code.ts` は GAS の制約上 import/export を持たないため、この vm 実行方式でテストしている。
+GAS 実機での動作確認は引き続き、Apps Script エディタ上で `setup()` / `checkAndSend()` を手動実行し、
+実行ログと管理対象の3つのシートを確認することで行う。
 
 ## アーキテクチャ
 
@@ -41,10 +48,10 @@ pnpm run clasp:open   # Apps Script エディタをブラウザで開く
   最小権限の OAuth スコープ: `spreadsheets.currentonly`, `script.send_mail`, `script.scriptapp`)。
 - `.clasp.json` は gitignore 対象（環境固有の scriptId を含む）。`.clasp.json.example` がコピー元
   のテンプレート。
-- [.github/workflows/deploy.yml](.github/workflows/deploy.yml) は `clasp push` により `main` を
-  紐付いた Apps Script プロジェクトへ push する。サプライチェーン対策として、すべての Actions は
-  タグではなくコミット SHA でピン留めされている。実行には `CLASPRC_JSON` と `CLASP_SCRIPT_ID` の
-  リポジトリシークレットが必要。
+- [.github/workflows/test.yml](.github/workflows/test.yml) は `main` への push と PR で型チェック
+  とユニットテストを実行する CI。デプロイの自動化は行っておらず、Apps Script への反映は
+  `pnpm run clasp:push` を手動実行する。サプライチェーン対策として、すべての Actions はタグではなく
+  コミット SHA でピン留めされている。
 
 ## このリポジトリ固有の規約
 
