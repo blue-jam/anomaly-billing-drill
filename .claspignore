@@ -1,6 +1,5 @@
-# clasp push が src/ 以外を GAS プロジェクトへ送らないようにする
+# clasp push が rootDir (dist/) 以外を GAS プロジェクトへ送らないようにする
+# clasp のパスは rootDir (dist/) 相対で解決されるため、ここに "dist/" は付けない
 **/**
-!src/**/*.ts
-!src/appsscript.json
-node_modules/**
-.git/**
+!*.js
+!appsscript.json

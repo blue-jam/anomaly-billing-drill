@@ -20,9 +20,16 @@ pnpm run test          # vitest でユニットテストを実行
 pnpm run test:watch    # vitest をウォッチモードで実行
 pnpm run clasp:login   # Google アカウントで clasp を認証
 pnpm run clasp:create  # 新しい紐付き Sheets + Apps Script プロジェクトを作成 (.clasp.json を書き出す)
-pnpm run clasp:push    # src/ を紐付いた Apps Script プロジェクトへ push
+pnpm run build         # esbuild で src/Code.ts の型を除去し dist/Code.js を生成 (appsscript.json も dist/ へコピー)
+pnpm run clasp:push    # build を実行したうえで dist/ を紐付いた Apps Script プロジェクトへ push
 pnpm run clasp:open    # Apps Script エディタをブラウザで開く
 ```
+
+GAS の V8 ランタイムは TypeScript 構文 (`interface`、型注釈等) を解釈できないため、`src/Code.ts` を
+そのまま push することはできない。`pnpm run clasp:push` は事前に `pnpm run build`
+([scripts/build-gas.js](scripts/build-gas.js)) を実行し、esbuild で型を除去した `dist/Code.js` と
+`dist/appsscript.json` を生成する。`clasp` (rootDir: `dist`) はこの `dist/` を push 対象とする。
+`dist/` は gitignore 対象のビルド成果物であり、コミットしない。
 
 `tests/` に vitest によるユニットテストがある（`tests/helpers/load-code.ts` が `src/Code.ts` を
 esbuild で型除去したうえで Node の `vm` コンテキスト上で実行し、`SpreadsheetApp` / `GmailApp` /

@@ -10,10 +10,11 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "clasp:login": "clasp login",
-    "clasp:create": "clasp create --type sheets --title \"anomaly-billing-drill\" --rootDir src",
-    "clasp:push": "clasp push",
+    "clasp:create": "clasp create --type sheets --title \"anomaly-billing-drill\" --rootDir dist",
+    "build": "node scripts/build-gas.js",
+    "clasp:push": "pnpm run build && clasp push",
     "clasp:pull": "clasp pull",
-    "clasp:open": "clasp open",
+    "clasp:open": "clasp open-script",
     "clasp:deploy": "clasp deploy"
   },
   "devDependencies": {
