@@ -202,6 +202,17 @@ function checkAndSend(): void {
 }
 
 /**
+ * 確率計算を行わず、必ず訓練メールを1通送信する手動テスト用関数。
+ * スクリプトエディタの関数選択ピッカーから直接実行し、送信内容や受信結果を確認する用途を想定。
+ */
+function sendTestEmail(): void {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const config = loadConfig_(ss);
+  sendDrillEmail_(ss, config);
+  Logger.log('[sendTestEmail] Sent a test drill email unconditionally.');
+}
+
+/**
  * 各トリガー実行を独立したベルヌーイ試行として扱い、送信確率 P を計算する（定常ポアソン過程）。
  * P = 月間目標送信回数 / 月間トリガー総数
  * 月内の送信済み件数によって打ち切ったり調整したりしないため、月ごとの実際の送信回数は
