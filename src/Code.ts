@@ -15,6 +15,12 @@ const SHEET_LOG = '送信ログ';
 // checkAndSend() を何時間おきのトリガーで動かすか。setup() がこの間隔でトリガーを作成する。
 const TRIGGER_INTERVAL_HOURS = 3;
 
+// ===== 金額の丸め単位 =====
+// 1円/1セント単位の端数はいかにも乱数生成された金額に見えてしまうため、通貨ごとに
+// 実際の請求書らしい単位へ丸める。
+const JPY_ROUND_STEP = 10;
+const USD_ROUND_STEP = 0.01;
+
 // ===== 件名の訓練ラベル =====
 // 実際の詐欺・不正請求メールと誤認されないよう、送信時に件名末尾へ付与するラベル。
 const TRAINING_LABEL_JA = '[訓練]';
@@ -58,11 +64,16 @@ interface EmailTemplate {
   language: Language;
   subject: string;
   body: string;
+  // テンプレート個別の金額範囲。シート側が未設定（空欄）の場合は null とし、
+  // Config の通貨別デフォルト範囲にフォールバックする。
+  minAmount: number | null;
+  maxAmount: number | null;
 }
 
 interface Config {
   TO_EMAIL: string;
   MONTHLY_COUNT: number;
+  // テンプレート側で金額範囲が未設定の場合に使うデフォルト範囲。
   MIN_AMOUNT_JPY: number;
   MAX_AMOUNT_JPY: number;
   MIN_AMOUNT_USD: number;
@@ -140,14 +151,15 @@ function setupTemplateSheet_(ss: GoogleAppsScript.Spreadsheet.Spreadsheet): void
   // ヘッダーのみで本文データが無い場合にだけ初期テンプレートを投入する（ユーザーの編集を上書きしないため）。
   if (sheet.getLastRow() <= 1) {
     const templates = buildDefaultTemplates_();
-    sheet.getRange(1, 1, 1, 4).setValues([['ID', 'Language', 'Subject', 'Body']]);
+    sheet.getRange(1, 1, 1, 6).setValues([['ID', 'Language', 'Subject', 'Body', 'MinAmount', 'MaxAmount']]);
     sheet
-      .getRange(2, 1, templates.length, 4)
-      .setValues(templates.map((t) => [t.id, t.language, t.subject, t.body]));
-    sheet.getRange(1, 1, 1, 4).setFontWeight('bold');
+      .getRange(2, 1, templates.length, 6)
+      .setValues(templates.map((t) => [t.id, t.language, t.subject, t.body, t.minAmount, t.maxAmount]));
+    sheet.getRange(1, 1, 1, 6).setFontWeight('bold');
     sheet.setColumnWidths(1, 2, 100);
     sheet.setColumnWidth(3, 260);
     sheet.setColumnWidth(4, 500);
+    sheet.setColumnWidths(5, 2, 100);
     Logger.log('[setup] Injected %s templates into "%s" sheet.', templates.length, SHEET_TEMPLATE);
   } else {
     Logger.log('[setup] "%s" sheet already has data; left untouched.', SHEET_TEMPLATE);
@@ -291,12 +303,16 @@ function sendDrillEmail_(ss: GoogleAppsScript.Spreadsheet.Spreadsheet, config: C
   let body: string;
 
   if (template.language === 'en') {
-    amount = randomAmount_(config.MIN_AMOUNT_USD, config.MAX_AMOUNT_USD, 2);
+    const min = template.minAmount ?? config.MIN_AMOUNT_USD;
+    const max = template.maxAmount ?? config.MAX_AMOUNT_USD;
+    amount = randomAmount_(min, max, USD_ROUND_STEP);
     const formatted = `$${formatWithCommas_(amount)}`;
     subject = template.subject.split('{AMOUNT_USD}').join(formatted);
     body = template.body.split('{AMOUNT_USD}').join(formatted);
   } else {
-    amount = randomAmount_(config.MIN_AMOUNT_JPY, config.MAX_AMOUNT_JPY, 0);
+    const min = template.minAmount ?? config.MIN_AMOUNT_JPY;
+    const max = template.maxAmount ?? config.MAX_AMOUNT_JPY;
+    amount = randomAmount_(min, max, JPY_ROUND_STEP);
     const formatted = `${formatWithCommas_(amount)}`;
     subject = template.subject.split('{AMOUNT_JPY}').join(formatted);
     body = template.body.split('{AMOUNT_JPY}').join(formatted);
@@ -329,16 +345,30 @@ function pickRandomTemplate_(ss: GoogleAppsScript.Spreadsheet.Spreadsheet): Emai
     throw new Error(`"${SHEET_TEMPLATE}" シートにテンプレートがありません。先に setup() を実行してください。`);
   }
 
-  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 4).getValues();
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 6).getValues();
   const index = Math.floor(Math.random() * rows.length);
-  const [id, language, subject, body] = rows[index];
+  const [id, language, subject, body, minAmount, maxAmount] = rows[index];
 
   return {
     id: String(id),
     language: language === 'en' ? 'en' : 'ja',
     subject: String(subject),
     body: String(body),
+    minAmount: parseOptionalAmount_(minAmount),
+    maxAmount: parseOptionalAmount_(maxAmount),
   };
+}
+
+/**
+ * テンプレートシートの MinAmount/MaxAmount セルをパースする。空欄の場合は null を返し、
+ * 呼び出し側で Config のデフォルト範囲にフォールバックさせる。
+ */
+function parseOptionalAmount_(value: unknown): number | null {
+  if (value === '' || value === null || value === undefined) {
+    return null;
+  }
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
 }
 
 function appendLog_(ss: GoogleAppsScript.Spreadsheet.Spreadsheet, templateId: string, amount: number): void {
@@ -350,12 +380,15 @@ function appendLog_(ss: GoogleAppsScript.Spreadsheet.Spreadsheet, templateId: st
 }
 
 /**
- * min 以上 max 以下の乱数を、指定した小数点以下桁数に丸めて返す。
+ * min 以上 max 以下の乱数を、指定した単位（step）に丸めて返す。
+ * 1円/1セント単位の端数はいかにも乱数生成された金額に見えてしまうため、
+ * JPY_ROUND_STEP / USD_ROUND_STEP のような、実際の請求書らしい単位を渡す想定。
  */
-function randomAmount_(min: number, max: number, decimals: number): number {
+function randomAmount_(min: number, max: number, step: number): number {
   const raw = min + Math.random() * (max - min);
-  const factor = Math.pow(10, decimals);
-  return Math.round(raw * factor) / factor;
+  const rounded = Math.round(raw / step) * step;
+  // step が小数（例: USD_ROUND_STEP = 0.01）の場合の浮動小数点誤差を丸め直す。
+  return Math.round(rounded * 100) / 100;
 }
 
 /**
@@ -388,17 +421,22 @@ function buildDefaultTemplates_(): EmailTemplate[] {
         '心当たりのない利用がある場合は、不正アクセスの可能性があるため、至急アカウントの利用状況とセキュリティ設定をご確認ください。\n' +
         '対応が遅れた場合、請求額がさらに増加するおそれがあります。\n\n' +
         '- AWS 請求アラートシステム（訓練用ダミー）',
+      minAmount: 30000,
+      maxAmount: 300000,
     },
     {
       id: 'T02',
       language: 'ja',
-      subject: '【至急】ドメイン更新に失敗しました - 違約金が発生します',
+      subject: '【緊急】保有ドメインの不正移管を検知しました - 復旧対応費用のご請求',
       body:
-        'ご契約中のドメインの自動更新処理に失敗しました。\n\n' +
-        '登録されているお支払い方法が無効なため、更新期限までにお手続きがない場合、ドメインは失効します。\n' +
-        '失効後の復旧には復旧手数料および違約金として{AMOUNT_JPY}円が別途必要となります。\n\n' +
-        '現在ご利用中のウェブサイトおよびメールサービスに影響が出る前に、お早めにお支払い情報の更新をお願いいたします。\n\n' +
-        '- ドメイン管理事務局（訓練用ダミー）',
+        'お客様が保有される複数のドメインについて、権限のない第三者による移管処理が実行されたことを検知いたしました。\n\n' +
+        'ウェブサイトおよびメールサービスが完全に第三者の管理下へ移る前に、当社にて緊急の移管差し止め処理とレジストリへの申し立てを進めております。\n' +
+        'この対応にかかる着手金・調査費用として、以下の金額のお支払いが必要です。\n\n' +
+        'ご請求額: {AMOUNT_JPY}円\n\n' +
+        'お支払いが確認できない場合、移管差し止め手続きを継続できず、ドメインが完全に第三者の管理下に移る可能性がございます。\n\n' +
+        '- ドメイン管理事務局 セキュリティインシデント対応チーム（訓練用ダミー）',
+      minAmount: 30000,
+      maxAmount: 500000,
     },
     {
       id: 'T03',
@@ -409,6 +447,8 @@ function buildDefaultTemplates_(): EmailTemplate[] {
         '実は不注意で人にケガをさせてしまって、相手の弁護士から今日中に示談金として{AMOUNT_JPY}円を用意してほしいと言われてる。\n' +
         '警察沙汰にはしたくないから、詳しい状況は電話で話したい。このメール見たらすぐ連絡もらえる？\n\n' +
         '本当に困ってて、頼れるのがあなたしかいなくて連絡しました。',
+      minAmount: 300000,
+      maxAmount: 10000000,
     },
     {
       id: 'T04',
@@ -420,6 +460,8 @@ function buildDefaultTemplates_(): EmailTemplate[] {
         '本通知到達後10日以内にお支払いが確認できない場合、やむを得ず給与および財産の差押えを含む法的手続きに移行いたします。\n\n' +
         '身に覚えのない場合も、お手数ですが記載の連絡先まで至急ご連絡ください。\n\n' +
         '- 債権管理部門（訓練用ダミー）',
+      minAmount: 100000,
+      maxAmount: 10000000,
     },
     {
       id: 'T05',
@@ -431,6 +473,8 @@ function buildDefaultTemplates_(): EmailTemplate[] {
         'セキュリティのため一時的に利用を制限しておりますが、この取引にお心当たりがない場合は不正利用の可能性があるため、至急カード裏面記載のサポート窓口へご連絡ください。\n' +
         '一定時間内にご確認いただけない場合、自動的に取引が確定されますのでご注意ください。\n\n' +
         '- カード発行会社 不正利用検知センター（訓練用ダミー）',
+      minAmount: 30000,
+      maxAmount: 10000000,
     },
     {
       id: 'T06',
@@ -441,6 +485,8 @@ function buildDefaultTemplates_(): EmailTemplate[] {
         '現時点での今月のご請求予定額: {AMOUNT_JPY}円\n\n' +
         '海外からの不正なローミング利用の可能性があるため、身に覚えのない通信がある場合は、利用制限の手続きを行うことをおすすめします。\n\n' +
         '- 携帯電話キャリア ご利用料金お知らせセンター（訓練用ダミー）',
+      minAmount: 30000,
+      maxAmount: 100000,
     },
     {
       id: 'T07',
@@ -451,6 +497,8 @@ function buildDefaultTemplates_(): EmailTemplate[] {
         'このままの使用量が続いた場合、今月のご請求額は約{AMOUNT_JPY}円となる見込みです。\n\n' +
         '漏電や契約プランの誤設定の可能性もございますので、お早めに設備点検のお申し込みをおすすめいたします。\n\n' +
         '- 電力会社 使用量監視システム（訓練用ダミー）',
+      minAmount: 30000,
+      maxAmount: 50000,
     },
     {
       id: 'T08',
@@ -462,6 +510,8 @@ function buildDefaultTemplates_(): EmailTemplate[] {
         '更新を希望されない場合は、決済確定前であればマイページより手続きいただくことでキャンセルが可能です。\n' +
         '手続きにはログイン情報の確認が必要です。\n\n' +
         '- 会員サービス事務局（訓練用ダミー）',
+      minAmount: 30000,
+      maxAmount: 50000,
     },
     {
       id: 'T09',
@@ -473,6 +523,8 @@ function buildDefaultTemplates_(): EmailTemplate[] {
         '指定期日までにお納めいただけない場合、財産差押え等の滞納処分に移行する場合がございます。\n' +
         'ご不明点は最寄りの税務署までお問い合わせください。\n\n' +
         '- 国税局 徴収管理システム（訓練用ダミー）',
+      minAmount: 100000,
+      maxAmount: 1000000,
     },
     {
       id: 'T10',
@@ -484,6 +536,8 @@ function buildDefaultTemplates_(): EmailTemplate[] {
         '最終ご請求額: {AMOUNT_JPY}円\n\n' +
         '記載の期日までにお支払いいただけない場合、遅延損害金が加算されますのでご注意ください。\n\n' +
         '- 引越しサービス 精算窓口（訓練用ダミー）',
+      minAmount: 30000,
+      maxAmount: 200000,
     },
     {
       id: 'T11',
@@ -495,17 +549,22 @@ function buildDefaultTemplates_(): EmailTemplate[] {
         'お心当たりのない場合は、状況確認のため至急カスタマーサポートまでご連絡をお願いいたします。\n' +
         '期日までにご連絡がない場合、自動的に登録のお支払い方法へ請求処理を行います。\n\n' +
         '- 通販サイト カスタマーサポート（訓練用ダミー）',
+      minAmount: 30000,
+      maxAmount: 50000,
     },
     {
       id: 'T12',
       language: 'ja',
-      subject: 'クラウドストレージの保存容量が上限を超過しました',
+      subject: '【重要】クラウドストレージの大量データ転送超過に伴う追加課金のご請求',
       body:
-        'ご利用中のクラウドストレージが無料容量の上限を超過したため、超過分について従量課金が適用されました。\n\n' +
-        '今月の従量課金額: {AMOUNT_JPY}円\n\n' +
-        'このまま利用を継続されますと、翌月以降も同様の課金が発生いたします。\n' +
-        '不要なファイルの削除、またはプランのご確認をおすすめいたします。\n\n' +
+        'ご契約中のクラウドストレージについて、契約プランの上限を大幅に超えるデータ転送・保存量を短期間で検知いたしました。\n\n' +
+        '想定を超える大量のアップロード・ダウンロードが継続しており、超過分の従量課金が発生しております。\n\n' +
+        '今回のご請求額（超過分の従量課金）: {AMOUNT_JPY}円\n\n' +
+        '心当たりのない利用がある場合、アカウントが不正に使用されている可能性がございますので、至急ご利用状況とアクセス権限をご確認ください。\n' +
+        'ご確認・お支払いが遅れた場合、翌月以降も同様の課金が継続して発生いたします。\n\n' +
         '- クラウドストレージサービス 課金管理チーム（訓練用ダミー）',
+      minAmount: 30000,
+      maxAmount: 1000000,
     },
     {
       id: 'T13',
@@ -517,6 +576,8 @@ function buildDefaultTemplates_(): EmailTemplate[] {
         '本書面到達後、一週間以内にお支払いまたはご連絡がない場合、訴訟提起の手続きに移行させていただきます。\n' +
         '本件について心当たりがない場合も、必ず期日までにご連絡ください。\n\n' +
         '- 法律事務所 債権回収部（訓練用ダミー）',
+      minAmount: 100000,
+      maxAmount: 20000000,
     },
     {
       id: 'T14',
@@ -528,16 +589,21 @@ function buildDefaultTemplates_(): EmailTemplate[] {
         '不正送金の可能性があるため、一時的に該当取引を保留しております。\n' +
         'お心当たりがない場合は、悪用防止のため速やかに口座凍結の手続きが必要です。至急サポート窓口までご連絡ください。\n\n' +
         '- 銀行 不正送金監視センター（訓練用ダミー）',
+      minAmount: 50000,
+      maxAmount: 50000000,
     },
     {
       id: 'T15',
       language: 'ja',
-      subject: '宅配便の保管期限超過に伴う保管料のご請求',
+      subject: '【重要】海外からのお荷物にかかる関税・保管料のご請求',
       body:
-        'お客様宛のお荷物が長期間お受け取りいただけなかったため、営業所にて保管対応をしておりました。\n\n' +
-        '保管期間の超過に伴い、保管料および再配達手数料として{AMOUNT_JPY}円のご請求が発生しております。\n\n' +
-        'お支払いが確認できない場合、お荷物は差出人へ返送のうえ、別途手数料を請求させていただきます。\n\n' +
-        '- 配送センター 保管料金管理係（訓練用ダミー）',
+        '海外より発送されたお客様宛のお荷物について、通関手続きの際に関税・消費税の申告漏れが確認されました。\n\n' +
+        '加えて、長期間お引き取りがなかったため、保管期間超過に伴う保管料および再発送手数料が重ねて発生しております。\n\n' +
+        '関税・保管料・手数料の合計ご請求額: {AMOUNT_JPY}円\n\n' +
+        '期日までにお支払いが確認できない場合、お荷物は差出人へ返送のうえ、別途返送手数料を請求させていただきます。\n\n' +
+        '- 国際配送センター 通関・保管料金管理係（訓練用ダミー）',
+      minAmount: 30000,
+      maxAmount: 300000,
     },
 
     // ---- 英語 5件 ----
@@ -552,16 +618,22 @@ function buildDefaultTemplates_(): EmailTemplate[] {
         'If you do not recognize this activity, your account may have been compromised. Please review your billing dashboard and security settings immediately.\n' +
         'Delayed action may result in additional charges.\n\n' +
         '- AWS Billing Alerts (Drill Dummy)',
+      minAmount: 300,
+      maxAmount: 300000,
     },
     {
       id: 'T17',
       language: 'en',
-      subject: 'Action Required: Domain Renewal Failed - Penalty Fee Applies',
+      subject: 'URGENT: Unauthorized Domain Transfer Detected - Recovery Fee Required',
       body:
-        'We were unable to process the automatic renewal for your domain due to a payment method issue.\n\n' +
-        'If not resolved before the deadline, your domain will expire. Restoring an expired domain requires a recovery and penalty fee of {AMOUNT_USD}.\n\n' +
-        'Please update your billing information as soon as possible to avoid disruption to your website and email services.\n\n' +
-        '- Domain Registrar Support (Drill Dummy)',
+        'We have detected an unauthorized transfer-out request affecting one or more domains registered to your account.\n\n' +
+        'To prevent your website and email services from being taken over, we have initiated an emergency transfer lock and a formal dispute with the registry.\n' +
+        'Completing this process requires the following retainer and investigation fee.\n\n' +
+        'Amount due: {AMOUNT_USD}\n\n' +
+        'If payment is not confirmed, we will be unable to continue the transfer lock process, and your domain may pass fully into the unauthorized party\'s control.\n\n' +
+        '- Domain Registrar Security Incident Team (Drill Dummy)',
+      minAmount: 200,
+      maxAmount: 5000,
     },
     {
       id: 'T18',
@@ -573,6 +645,8 @@ function buildDefaultTemplates_(): EmailTemplate[] {
         'We have temporarily blocked this transaction. If you do not recognize it, this may indicate fraudulent use of your card.\n' +
         'Please contact the number on the back of your card immediately, or the transaction will be automatically confirmed.\n\n' +
         '- Card Issuer Fraud Prevention Center (Drill Dummy)',
+      minAmount: 300,
+      maxAmount: 5000,
     },
     {
       id: 'T19',
@@ -584,17 +658,22 @@ function buildDefaultTemplates_(): EmailTemplate[] {
         'If payment is not received or arrangements are not made within 10 days of this notice, we will proceed with legal action, which may include wage garnishment.\n' +
         'If you believe this notice was sent in error, please contact us immediately.\n\n' +
         '- Collections Department (Drill Dummy)',
+      minAmount: 1000,
+      maxAmount: 10000,
     },
     {
       id: 'T20',
       language: 'en',
-      subject: 'Storage Limit Exceeded - Overage Charges Applied',
+      subject: 'Billing Alert: Excessive Data Transfer Overage Charges Applied',
       body:
-        'Your cloud storage usage has exceeded your plan\'s included capacity.\n\n' +
+        'Your cloud storage account has shown data transfer and storage volume far exceeding your plan\'s normal usage pattern over a short period.\n\n' +
+        'This sustained spike in uploads/downloads has resulted in significant overage charges.\n\n' +
         'Overage charges for this billing period: {AMOUNT_USD}\n\n' +
-        'If usage continues at this level, similar charges will apply in future billing cycles.\n' +
-        'Please review your stored files or upgrade your plan to avoid additional charges.\n\n' +
+        'If you do not recognize this usage, your account credentials may have been compromised — please review your access logs and security settings immediately.\n' +
+        'Delayed review or payment may result in continued overage charges next billing cycle.\n\n' +
         '- Cloud Storage Billing Team (Drill Dummy)',
+      minAmount: 200,
+      maxAmount: 8000,
     },
   ];
 }

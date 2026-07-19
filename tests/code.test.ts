@@ -70,22 +70,30 @@ describe('randomAmount_', () => {
   it('Math.random() = 0 のとき min を返す', () => {
     const sandbox = loadGasCode({});
     vi.spyOn(Math, 'random').mockReturnValue(0);
-    expect(sandbox.randomAmount_(100, 200, 0)).toBe(100);
+    expect(sandbox.randomAmount_(100, 200, 10)).toBe(100);
     vi.restoreAllMocks();
   });
 
-  it('指定した decimals で丸める', () => {
+  it('指定した step（10円単位）に丸める', () => {
     const sandbox = loadGasCode({});
     vi.spyOn(Math, 'random').mockReturnValue(0.125);
-    // raw = 0 + 0.125 * (1 - 0) = 0.125 => round(12.5)/100 = 0.13
-    expect(sandbox.randomAmount_(0, 1, 2)).toBe(0.13);
+    // raw = 0 + 0.125 * (100 - 0) = 12.5 => round(12.5 / 10) * 10 = 10
+    expect(sandbox.randomAmount_(0, 100, 10)).toBe(10);
+    vi.restoreAllMocks();
+  });
+
+  it('小数の step（セント単位）にも丸められる', () => {
+    const sandbox = loadGasCode({});
+    vi.spyOn(Math, 'random').mockReturnValue(0.125);
+    // raw = 0 + 0.125 * (1 - 0) = 0.125 => round(0.125 / 0.01) * 0.01 = 0.13
+    expect(sandbox.randomAmount_(0, 1, 0.01)).toBe(0.13);
     vi.restoreAllMocks();
   });
 
   it('返り値は min 以上 max 以下の範囲に収まる', () => {
     const sandbox = loadGasCode({});
     vi.spyOn(Math, 'random').mockReturnValue(0.999999);
-    const amount = sandbox.randomAmount_(200, 1000, 2);
+    const amount = sandbox.randomAmount_(200, 1000, 0.01);
     expect(amount).toBeGreaterThanOrEqual(200);
     expect(amount).toBeLessThanOrEqual(1000);
     vi.restoreAllMocks();
@@ -149,17 +157,24 @@ describe('loadConfig_', () => {
 
 describe('pickRandomTemplate_', () => {
   const rows = [
-    ['ID', 'Language', 'Subject', 'Body'],
-    ['T01', 'ja', '件名1', '本文1'],
-    ['T16', 'en', 'Subject16', 'Body16'],
-    ['T99', 'xx', '件名99', '本文99'], // 未知の言語値
+    ['ID', 'Language', 'Subject', 'Body', 'MinAmount', 'MaxAmount'],
+    ['T01', 'ja', '件名1', '本文1', 30000, 100000],
+    ['T16', 'en', 'Subject16', 'Body16', 200, 1000],
+    ['T99', 'xx', '件名99', '本文99'], // 未知の言語値・MinAmount/MaxAmount 未設定
   ];
 
   it('Math.random() に応じたインデックスのテンプレートを返す', () => {
     const ss = createFakeSpreadsheet({ [SHEET_TEMPLATE]: createFakeSheet(rows) });
     const sandbox = loadGasCode({});
     vi.spyOn(Math, 'random').mockReturnValue(0);
-    expect(sandbox.pickRandomTemplate_(ss)).toEqual({ id: 'T01', language: 'ja', subject: '件名1', body: '本文1' });
+    expect(sandbox.pickRandomTemplate_(ss)).toEqual({
+      id: 'T01',
+      language: 'ja',
+      subject: '件名1',
+      body: '本文1',
+      minAmount: 30000,
+      maxAmount: 100000,
+    });
     vi.restoreAllMocks();
   });
 
@@ -171,8 +186,18 @@ describe('pickRandomTemplate_', () => {
     vi.restoreAllMocks();
   });
 
+  it('MinAmount/MaxAmount が未設定の行は null を返す（呼び出し側で設定シートの値にフォールバックする）', () => {
+    const ss = createFakeSpreadsheet({ [SHEET_TEMPLATE]: createFakeSheet(rows) });
+    const sandbox = loadGasCode({});
+    vi.spyOn(Math, 'random').mockReturnValue(0.99); // T99 行を選ばせる
+    const template = sandbox.pickRandomTemplate_(ss);
+    expect(template.minAmount).toBeNull();
+    expect(template.maxAmount).toBeNull();
+    vi.restoreAllMocks();
+  });
+
   it('テンプレートシートが空の場合はエラーを投げる', () => {
-    const ss = createFakeSpreadsheet({ [SHEET_TEMPLATE]: createFakeSheet([['ID', 'Language', 'Subject', 'Body']]) });
+    const ss = createFakeSpreadsheet({ [SHEET_TEMPLATE]: createFakeSheet([['ID', 'Language', 'Subject', 'Body', 'MinAmount', 'MaxAmount']]) });
     const sandbox = loadGasCode({});
     expect(() => sandbox.pickRandomTemplate_(ss)).toThrow(/メールテンプレート/);
   });
