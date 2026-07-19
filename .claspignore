@@ -1,0 +1,6 @@
+# clasp push が src/ 以外を GAS プロジェクトへ送らないようにする
+**/**
+!src/**/*.ts
+!src/appsscript.json
+node_modules/**
+.git/**

@@ -1,0 +1,114 @@
+# anomaly-billing-drill
+
+予期せぬ高額請求（不正請求・システムの過剰課金・詐欺など）に直面したときの「避難訓練」を自動化する
+Google Apps Script (GAS) です。月に指定回数、ランダムな日時に訓練用ダミーメールを自分宛に送信します。
+
+## 仕組み
+
+コンテナバインドスクリプトとして、1つの Google スプレッドシートに以下の3シートを持たせます。
+
+| シート名 | 役割 |
+| --- | --- |
+| `設定` | `TO_EMAIL` / `MONTHLY_COUNT` / `MIN_AMOUNT_JPY` などをキー・値で管理 |
+| `メールテンプレート` | 訓練用ダミー文面20件（日本語15・英語5）を `ID`, `Language`, `Subject`, `Body` で保持 |
+| `送信ログ` | 送信日時・テンプレートID・金額を記録（二重送信防止・確率計算の分母） |
+
+時間主導トリガー（既定: 3時間おき）から `checkAndSend()` が呼ばれ、ポアソン点過程の簡易モデルで
+「残りの必要送信回数 ÷ 今月の残り実行回数」を送信確率として計算し、`Math.random()` で確率的にメールを送信します。
+月の目標送信回数にすでに達していれば確率0%でスキップします。
+
+## セットアップ（Google 側）
+
+1. 訓練メールを送りたい Google スプレッドシートを用意する（新規作成でも既存でも可）。
+2. スプレッドシートのメニューから **拡張機能 > Apps Script** を開く。
+3. このリポジトリの [src/Code.ts](src/Code.ts) の内容を、Apps Script エディタ上のコードとして反映する
+   （下記「ローカル開発」の `clasp push` を使うと自動化できます）。
+4. Apps Script エディタの関数選択で `setup` を選び、実行する。
+   - 初回実行時は権限承認（スプレッドシートの読み書き、メール送信、トリガー管理）が求められるので許可する。
+   - `設定` / `メールテンプレート` / `送信ログ` の3シートが作成され、テンプレート20件が投入される。
+   - `checkAndSend` を `TRIGGER_INTERVAL_HOURS`（既定3時間）ごとに呼ぶ時間主導トリガーが自動作成される。
+5. `設定` シートの `TO_EMAIL` や金額レンジ、`MONTHLY_COUNT` を必要に応じて編集する。
+
+`setup()` は既にデータが入っているシートを上書きしないため、再実行しても安全です
+（トリガーも `checkAndSend` 登録済みなら重複作成しません）。
+
+## ローカル開発（clasp + pnpm）
+
+Google 公式の CLI [`clasp`](https://github.com/google/clasp) を使い、ローカルでコードを編集して
+Apps Script プロジェクトへ push できるようにしています。
+
+### 前提
+
+- Node.js / pnpm がインストール済みであること
+- Google アカウントで Apps Script API が有効化されていること
+  ([script.google.com/home/usersettings](https://script.google.com/home/usersettings) で ON にする)
+
+### 手順
+
+```bash
+# 依存パッケージのインストール
+pnpm install
+
+# 型チェック（GAS の型定義 @types/google-apps-script を利用）
+pnpm run typecheck
+
+# clasp でログイン（ブラウザで Google 認証）
+pnpm run clasp:login
+```
+
+次に、対象の Apps Script プロジェクトと紐付けます。
+
+- **新規にスプレッドシート込みで作る場合**
+  ```bash
+  pnpm run clasp:create
+  ```
+  実行すると `.clasp.json` が生成されます（`scriptId` が書き込まれます）。
+
+- **既存のスプレッドシートに紐付いた Apps Script を使う場合**
+  1. スプレッドシートの **拡張機能 > Apps Script** を開き、
+     **プロジェクトの設定** からスクリプト ID をコピーする。
+  2. リポジトリ直下に `.clasp.json.example` をコピーして `.clasp.json` を作成し、
+     `scriptId` を書き換える。
+     ```bash
+     cp .clasp.json.example .clasp.json
+     ```
+
+`.clasp.json` は環境固有情報（スクリプトID）を含むため `.gitignore` 済みです。コミットしないでください。
+
+```bash
+# ローカルの src/ 配下をリモートの Apps Script プロジェクトへ反映
+pnpm run clasp:push
+
+# Apps Script エディタをブラウザで開く（setup() の初回実行はここから行う）
+pnpm run clasp:open
+```
+
+### ディレクトリ構成
+
+```
+src/
+  Code.ts          # setup() / checkAndSend() を含む本体ロジック（TypeScript）
+  appsscript.json  # GAS マニフェスト（タイムゾーン・OAuthスコープ等）
+```
+
+`clasp` は push 時に `.ts` を GAS 用 JavaScript へ自動変換します。ロジックは
+[src/Code.ts](src/Code.ts) の1ファイルにまとまっており、コピー用に単体の `.gs` として
+貼り付けたい場合もこのファイルの内容（`type` / `interface` の型注釈を除く）がそのまま使えます。
+
+## CI/CD
+
+[.github/workflows/deploy.yml](.github/workflows/deploy.yml) が `main` への push で
+`clasp push` を実行します。GitHub Actions は全てコミットSHA固定（タグではなくSHA pinning）で
+参照し、サプライチェーン攻撃のリスクを下げています。利用するには、リポジトリの Secrets に
+
+- `CLASPRC_JSON`: `clasp login` 後に生成される `~/.clasprc.json` の中身（認証トークン。**取り扱い注意**）
+- `CLASP_SCRIPT_ID`: 紐付け先の Apps Script のスクリプトID
+
+を登録してください。
+
+## 依存バージョンについて
+
+`package.json` の devDependencies は「公開から1週間以上経過した安定版」を固定バージョンで指定しています
+（サプライチェーン攻撃対策として、リリース直後の版は意図的に避けています）。
+更新する際も、`npm view <package> time` 等で公開日を確認してから、1週間以上経過したバージョンを
+明示的なバージョン番号で `package.json` に固定してください（`^` や `~` のような範囲指定は使いません）。

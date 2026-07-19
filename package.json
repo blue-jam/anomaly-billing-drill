@@ -1,0 +1,22 @@
+{
+  "name": "anomaly-billing-drill",
+  "version": "1.0.0",
+  "private": true,
+  "description": "予期せぬ高額請求（不正請求・過剰課金・詐欺）に備える避難訓練ダミーメールを送信する Google Apps Script",
+  "type": "commonjs",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "clasp:login": "clasp login",
+    "clasp:create": "clasp create --type sheets --title \"anomaly-billing-drill\" --rootDir src",
+    "clasp:push": "clasp push",
+    "clasp:pull": "clasp pull",
+    "clasp:open": "clasp open",
+    "clasp:deploy": "clasp deploy"
+  },
+  "devDependencies": {
+    "@google/clasp": "3.3.0",
+    "@types/google-apps-script": "2.0.11",
+    "typescript": "7.0.2"
+  },
+  "packageManager": "pnpm@11.5.1"
+}
