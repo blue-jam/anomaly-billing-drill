@@ -176,7 +176,8 @@ function setupTrigger_(): void {
 
 /**
  * 時間主導トリガーから呼び出される主処理。
- * ポアソン点過程の簡易モデルで送信確率を計算し、確率的に訓練メールを送信する。
+ * 定常ポアソン過程（各トリガーを独立試行とするベルヌーイ過程）で送信確率を計算し、
+ * 確率的に訓練メールを送信する。月内の送信済み件数による打ち切りは行わない。
  */
 function checkAndSend(): void {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -184,22 +185,14 @@ function checkAndSend(): void {
   const now = new Date();
 
   const sentThisMonth = countSentThisMonth_(ss, now);
-  const remainingNeeded = config.MONTHLY_COUNT - sentThisMonth;
+  const probability = computeSendProbability_(config.MONTHLY_COUNT);
 
   Logger.log(
-    '[checkAndSend] sentThisMonth=%s, MONTHLY_COUNT=%s, remainingNeeded=%s',
+    '[checkAndSend] sentThisMonth=%s, MONTHLY_COUNT=%s, send probability=%s',
     sentThisMonth,
     config.MONTHLY_COUNT,
-    remainingNeeded
+    probability.toFixed(4)
   );
-
-  if (remainingNeeded <= 0) {
-    Logger.log('[checkAndSend] Monthly target already reached. Skip (probability 0%%).');
-    return;
-  }
-
-  const probability = computeSendProbability_(remainingNeeded, now);
-  Logger.log('[checkAndSend] send probability = %s', probability.toFixed(4));
 
   if (Math.random() < probability) {
     sendDrillEmail_(ss, config);
@@ -209,16 +202,14 @@ function checkAndSend(): void {
 }
 
 /**
- * 残りの必要送信回数と現在の日にちから、今回の実行で送信すべき確率 P を計算する。
- * P = 残りの必要送信回数 / 今月の残り実行回数
+ * 各トリガー実行を独立したベルヌーイ試行として扱い、送信確率 P を計算する（定常ポアソン過程）。
+ * P = 月間目標送信回数 / 月間トリガー総数
+ * 月内の送信済み件数によって打ち切ったり調整したりしないため、月ごとの実際の送信回数は
+ * ばらつくが、期待値は MONTHLY_COUNT に収束する。
  */
-function computeSendProbability_(remainingNeeded: number, now: Date): number {
+function computeSendProbability_(monthlyCount: number): number {
   const totalMonthlyTriggers = 30 * (24 / TRIGGER_INTERVAL_HOURS);
-  const elapsedTriggers = now.getDate() * (24 / TRIGGER_INTERVAL_HOURS);
-  // 月末に近づいて分母が小さくなりすぎても確率が発散しないよう、残り実行回数は最低1回とみなす。
-  const remainingTriggers = Math.max(totalMonthlyTriggers - elapsedTriggers, 1);
-
-  const probability = remainingNeeded / remainingTriggers;
+  const probability = monthlyCount / totalMonthlyTriggers;
   return Math.min(Math.max(probability, 0), 1);
 }
 

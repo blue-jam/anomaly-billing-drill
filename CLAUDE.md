@@ -39,11 +39,12 @@ GAS 実機での動作確認は引き続き、Apps Script エディタ上で `se
     用の時間主導型トリガーが未設置であればインストールする。すでにデータ行があるシートは上書きしない
     ため、再実行しても安全。
   - `checkAndSend()`: 時間主導型トリガーが呼び出す関数。`設定` から `MONTHLY_COUNT` を読み取り、
-    `送信ログ` から当月の送信数を数えて `remainingNeeded` を算出し、送信確率
-    (`remainingNeeded / remainingTriggersThisMonth`。`TRIGGER_INTERVAL_HOURS` とその日の日付を
-    もとに算出) を計算したうえで、`Math.random() < probability` のときのみ送信する。
-    `TRIGGER_INTERVAL_HOURS` (ファイル先頭) は、実際にインストールされているトリガーの実行間隔と
-    一致していなければならない。
+    各トリガー実行を独立したベルヌーイ試行とみなす定常ポアソン過程として送信確率
+    (`MONTHLY_COUNT / (30 * 24 / TRIGGER_INTERVAL_HOURS)`) を計算したうえで、
+    `Math.random() < probability` のときのみ送信する。月内の送信済み件数（`送信ログ` から算出、
+    ログ出力のみに使用）による打ち切りやハードリミットは設けておらず、実際の月間送信数はばらつくが
+    期待値が `MONTHLY_COUNT` に収束する設計。`TRIGGER_INTERVAL_HOURS` (ファイル先頭) は、実際に
+    インストールされているトリガーの実行間隔と一致していなければならない。
 - [src/appsscript.json](src/appsscript.json) — GAS マニフェスト (タイムゾーン `Asia/Tokyo`、
   最小権限の OAuth スコープ: `spreadsheets.currentonly`, `script.send_mail`, `script.scriptapp`)。
 - `.clasp.json` は gitignore 対象（環境固有の scriptId を含む）。`.clasp.json.example` がコピー元

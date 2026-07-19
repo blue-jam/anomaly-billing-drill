@@ -27,35 +27,23 @@ function configRows(overrides: Partial<Record<string, string | number>> = {}) {
 }
 
 describe('computeSendProbability_', () => {
-  it('残り必要送信数 / 残りトリガー回数 を返す（月初）', () => {
+  it('月間目標送信回数 / 月間トリガー総数 を返す', () => {
     const sandbox = loadGasCode({});
     // TRIGGER_INTERVAL_HOURS = 3 => 1日あたり8回、月間トリガー総数は 240 回。
-    // date=1 => elapsedTriggers = 8, remainingTriggers = 232
-    const now = new Date(2026, 6, 1);
-    const probability = sandbox.computeSendProbability_(5, now);
-    expect(probability).toBeCloseTo(5 / 232, 10);
+    const probability = sandbox.computeSendProbability_(5);
+    expect(probability).toBeCloseTo(5 / 240, 10);
   });
 
-  it('確率は 1 を超えない（残り必要数が残りトリガー回数を上回る場合）', () => {
+  it('確率は 1 を超えない（月間目標が月間トリガー総数を上回る場合）', () => {
     const sandbox = loadGasCode({});
-    const now = new Date(2026, 6, 1);
-    const probability = sandbox.computeSendProbability_(10000, now);
+    const probability = sandbox.computeSendProbability_(10000);
     expect(probability).toBe(1);
   });
 
   it('確率は 0 未満にならない', () => {
     const sandbox = loadGasCode({});
-    const now = new Date(2026, 6, 1);
-    const probability = sandbox.computeSendProbability_(-5, now);
+    const probability = sandbox.computeSendProbability_(-5);
     expect(probability).toBe(0);
-  });
-
-  it('月末で残りトリガー回数が0以下になっても分母は最低1として扱う', () => {
-    const sandbox = loadGasCode({});
-    // date=31 => elapsedTriggers = 248 > 240 (総トリガー数) => remainingTriggers は1にクランプされる
-    const now = new Date(2026, 6, 31);
-    const probability = sandbox.computeSendProbability_(1, now);
-    expect(probability).toBe(1);
   });
 });
 
@@ -227,10 +215,10 @@ describe('checkAndSend', () => {
     vi.restoreAllMocks();
   });
 
-  it('月間目標に既に到達している場合は送信しない', () => {
+  it('月間目標に既に到達していてもハードリミットはなく、確率チェックを満たせば送信する', () => {
     const { sandbox, gmailApp } = buildSandbox({ monthlyCount: 1, sentThisMonth: 1, randomValue: 0 });
     sandbox.checkAndSend();
-    expect(gmailApp.sentEmails).toHaveLength(0);
+    expect(gmailApp.sentEmails).toHaveLength(1);
   });
 
   it('確率チェックを満たす場合は送信し、送信ログに追記する', () => {
